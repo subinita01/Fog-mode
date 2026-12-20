@@ -31,6 +31,7 @@ from fog_mode.rules import (
 )
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 MAX_ATTEMPTS = 3
 ALERT_TTL_SECONDS = 7 * 24 * 3600
@@ -366,7 +367,8 @@ def handler(event: Mapping[str, Any], context: Any = None) -> dict:
             for pk, station in changed_statuses([rec]):
                 service_date = pk.rsplit("#", 1)[1]
                 train = pk[len("TRAIN#"):].rsplit("#", 1)[0]
-                process_change(_store, train, service_date, station, now_min, _cfg)
+                outcomes = process_change(_store, train, service_date, station, now_min, _cfg)
+                logger.info("%s at %s: %s", pk, station, outcomes)
         except Exception:
             logger.exception("failed to process record %s", rec.get("eventID"))
             failures.append({"itemIdentifier": rec["dynamodb"]["SequenceNumber"]})

@@ -31,6 +31,7 @@ from fog_mode.evaluator import config_from_env, evaluate_connection
 from fog_mode.rules import Config
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 DEFAULT_GRACE_MIN = 30
 DEFAULT_UTC_OFFSET_MIN = 330  # IST

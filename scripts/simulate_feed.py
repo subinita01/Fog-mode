@@ -15,6 +15,10 @@ silent data turns UNKNOWN even when the run is sped up or outside the deployed
 sweeper's window. One check depends on real elapsed time: whether a backup's
 data is stale (fallback "verified"). It only applies at --speed 1.
 
+It first clears today's statuses for the demo trains (A-101, B-202, C-303) at the
+demo station, so an earlier run cannot leak in. Do not run it while a real trip
+uses those trains today.
+
 Needs boto3, AWS credentials, and the network loaded (scripts/load_network.py).
 """
 
@@ -69,6 +73,13 @@ def main() -> int:
     seq_base = int(start)  # later runs always send higher seq numbers than earlier ones
     trip = f"SIM-{date}-{run}"
     pk, sk = f"TRIP#{trip}", "CONN#001"
+
+    # The simulator owns the demo trains. Clear their statuses for today first, so data
+    # left by an earlier run cannot feed into this run's first evaluation.
+    demo_trains = sorted({ev["train"] for ev in SCENARIO["events"] if "train" in ev})
+    status_t = ddb.Table(res["TrainStatusTable"])
+    for t in demo_trains:
+        status_t.delete_item(Key={"PK": f"TRAIN#{t}#{date}", "SK": f"STN#{station}"})
 
     item = connection_item(trip, 1, station, date, static["leg_a"]["train"], static["leg_b"]["train"],
                            static["leg_a"]["sched_arr"], static["leg_b"]["sched_dep"],
@@ -127,16 +138,17 @@ def main() -> int:
                 c = conn()
                 new = alerts()[seen_alerts:]
                 state_ok = c.get("state") == exp["state"]
-                alert_ok = (not exp_alert) or any(a["status"] == "SENT" for a in new)
-                if (state_ok and alert_ok) or time.time() > end:
-                    break
                 if not exp_alert and state_ok:
-                    # Same state expected. Give the evaluator time to record a new slack
-                    # (or to prove nothing changes) before reading the result.
+                    # Same state expected, so the state alone does not show the update was
+                    # processed. Wait for the evaluator to record it (a new version), or
+                    # for a quiet period that shows nothing changes.
                     quiet_end = time.time() + NO_ALERT_WAIT_S
                     while time.time() < quiet_end and conn().get("version") == before.get("version"):
-                        time.sleep(1)
+                        time.sleep(0.5)
                     c, new = conn(), alerts()[seen_alerts:]
+                    break
+                alert_ok = (not exp_alert) or any(a["status"] == "SENT" for a in new)
+                if (state_ok and alert_ok) or time.time() > end:
                     break
                 time.sleep(1)
 
