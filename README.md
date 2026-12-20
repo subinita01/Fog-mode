@@ -11,12 +11,28 @@ Checks whether a two-leg train connection at one station is still feasible, usin
 
 ## Status
 
-Specification, scenario, rules engine, and tests are done. All 25 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
+Specification, scenario, rules engine, and tests are done. All 81 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
 
-AWS side, in progress:
-- Done: SAM template with all tables, ingest with the seq guard, and the stream evaluator with optimistic locking and the alert outbox write. 50 tests pass.
-- Not yet deployed or tested against real DynamoDB.
-- Not started: outbox publisher (PENDING to SNS), sweeper (time-driven UNKNOWN), trip creation, transfers and timetable loader.
+AWS side, deployed to eu-west-1 as the `fog-mode` stack:
+- Done: SAM template with all tables, ingest with the seq guard, the stream evaluator with optimistic locking and the alert outbox write, and the outbox publisher (PENDING alerts to SNS, then marked SENT).
+- Tested against real DynamoDB with `scripts/smoke_test.py`.
+- Not started: sweeper (time-driven UNKNOWN), trip creation, transfers and timetable loader.
+
+## Deploy
+
+Needs the AWS CLI with credentials, the SAM CLI, and Python 3.12.
+
+```
+sam build
+sam deploy --stack-name fog-mode --resolve-s3 --capabilities CAPABILITY_IAM \
+  --parameter-overrides AlertEmail=you@example.com
+```
+
+`AlertEmail` is optional. If set, AWS sends a confirmation email to that address, and alerts arrive by email once it is confirmed. `sam delete --stack-name fog-mode` removes everything.
+
+## Smoke test
+
+`python3 scripts/smoke_test.py` runs the first demo steps against the deployed stack: it seeds a connection, sends delay updates through the Ingest Lambda, and checks the evaluator's states, the seq guard, and that each alert is published. It needs `boto3` and deletes its own test data.
 
 ## Demo
 

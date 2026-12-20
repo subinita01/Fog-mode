@@ -2,6 +2,15 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Fog Mode - connection-risk evaluation for two-leg train journeys
 
+Parameters:
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address to subscribe to alerts. AWS sends a confirmation email first.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
 Globals:
   Function:
     Runtime: python3.12
@@ -90,10 +99,26 @@ Resources:
         - { AttributeName: PK, AttributeType: S }
       KeySchema:
         - { AttributeName: PK, KeyType: HASH }
+      StreamSpecification:
+        StreamViewType: KEYS_ONLY
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
       SSESpecification: { SSEEnabled: true }
+
+  # Where alerts are published. Subscribe email, SMS or an app endpoint to it.
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Fog Mode
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
 
   IngestFunction:
     Type: AWS::Serverless::Function
@@ -144,7 +169,39 @@ Resources:
             FunctionResponseTypes:
               - ReportBatchItemFailures
 
+  # Outbox publisher: sends each new PENDING alert to SNS, then marks it SENT.
+  PublisherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: fog_mode.publisher.handler
+      Environment:
+        Variables:
+          ALERTS_TABLE: !Ref AlertsTable
+          ALERTS_TOPIC_ARN: !Ref AlertsTopic
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+      Events:
+        NewAlerts:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt AlertsTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 5
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["INSERT"]}'
+
 Outputs:
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
   TrainStatusTableName:
     Value: !Ref TrainStatusTable
   ConnectionsTableName:
