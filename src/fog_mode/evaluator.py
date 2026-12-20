@@ -107,7 +107,8 @@ def connection_item(
 def evaluate_connection(store, pk: str, sk: str, now_min: float, cfg: Config, only_station: Optional[str] = None) -> str:
     """Re-evaluate one connection and commit if anything changed.
 
-    Returns one of: "unchanged", "updated", "alerted", "skipped", "missing", "conflict".
+    Returns one of: "unchanged", "updated", "alerted", "skipped", "missing", "conflict",
+    or "waiting" (never evaluated, and a leg has not reported yet).
     """
     for _ in range(MAX_ATTEMPTS):
         item = store.get_connection(pk, sk)
@@ -123,6 +124,9 @@ def evaluate_connection(store, pk: str, sk: str, now_min: float, cfg: Config, on
 
         leg_a = _leg(store.get_status(train_key(item["leg_a_train"], date), station))
         leg_b = _leg(store.get_status(train_key(item["leg_b_train"], date), station))
+        if prev_state is None and (leg_a.observed_at is None or leg_b.observed_at is None):
+            # RULES.md section 6: no first evaluation until both legs have reported.
+            return "waiting"
         fallbacks = tuple(
             Fallback(
                 train=f["train"],

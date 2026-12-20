@@ -76,6 +76,7 @@ Evaluation order matters: check cancelled, then stale, then slack. A stale leg h
 - Moving from UNKNOWN to OK also requires `slack >= MARGIN + RECOVERY_BUFFER`. An UNKNOWN connection is not trusted to be OK until its slack clears the buffer.
 - Moving from UNKNOWN to TIGHT or MISSED uses the normal condition.
 - The first evaluation of a connection (no previous state) has no hysteresis.
+- A connection is first evaluated only once both legs have reported at least once. Until then it has no state and is not alerted on. A leg that has never reported is missing, not stale: treating it as UNKNOWN would make the other leg's first report look like a recovery from UNKNOWN and raise a false alert at the start of every trip.
 
 Without the recovery buffer, a slack hovering at 5 flaps between OK and TIGHT and floods the user.
 

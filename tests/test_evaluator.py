@@ -139,11 +139,37 @@ def test_other_station_connection_is_skipped():
     assert store.commit_calls == 0
 
 
-def test_missing_leg_status_is_unknown_not_crash():
+def test_new_connection_waits_until_both_legs_report():
+    """RULES.md section 6: a leg that has never reported is missing, not stale."""
     store = new_store()
     pk, sk = add_connection(store)
     store.put_status("B-202", STATION, 0, "7", epoch(0))  # A has never reported
+    assert evaluate_connection(store, pk, sk, now_min(0), CFG) == "waiting"
+    assert "state" not in store.connections[(pk, sk)]
+    assert store.commit_calls == 0
+
+
+def test_legs_reporting_one_at_a_time_give_no_false_alert():
+    """Slack 5 on the first full evaluation is OK with no alert, not UNKNOWN -> TIGHT."""
+    store = new_store()
+    pk, sk = add_connection(store)
+    store.put_status("A-101", STATION, 0, "4", epoch(0))
+    assert process_change(store, "A-101", DATE, STATION, now_min(0), CFG) == ["waiting"]
+    store.put_status("B-202", STATION, 0, "7", epoch(1))
+    assert process_change(store, "B-202", DATE, STATION, now_min(1), CFG) == ["updated"]
+    assert store.connections[(pk, sk)]["state"] == "OK"
+    assert store.alerts == {}
+
+
+def test_leg_missing_after_first_evaluation_is_unknown():
+    """Once a connection has a state, a leg whose status disappears is UNKNOWN, with an alert."""
+    store = new_store()
+    pk, sk = add_connection(store)
+    store.put_status("A-101", STATION, 0, "4", epoch(0))
+    store.put_status("B-202", STATION, 0, "7", epoch(0))
     evaluate_connection(store, pk, sk, now_min(0), CFG)
+    del store.statuses[(train_key("B-202", DATE), STATION)]
+    assert evaluate_connection(store, pk, sk, now_min(1), CFG) == "alerted"
     assert store.connections[(pk, sk)]["state"] == "UNKNOWN"
 
 

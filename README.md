@@ -12,12 +12,11 @@ Checks whether a two-leg train connection at one station is still feasible, usin
 
 ## Status
 
-Specification, scenario, rules engine, and tests are done. All 127 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
+Specification, scenario, rules engine, and tests are done. All 129 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
 
 AWS side, deployed to eu-west-1 as the `fog-mode` stack:
-- Done: SAM template with all tables, ingest with the seq guard, the stream evaluator with optimistic locking and the alert outbox write, the outbox publisher (PENDING alerts to SNS, then marked SENT), the sweeper (runs every minute so silent trains turn UNKNOWN), the timetable and transfer loader, and trip creation.
-- Tested against real DynamoDB with `scripts/smoke.py`.
-- Not started: a feed simulator that replays the demo timeline in real time.
+- Done: SAM template with all tables, ingest with the seq guard, the stream evaluator with optimistic locking and the alert outbox write, the outbox publisher (PENDING alerts to SNS, then marked SENT), the sweeper (runs every minute so silent trains turn UNKNOWN), the timetable and transfer loader, trip creation, and a feed simulator that replays the demo timeline through the live stack.
+- Tested against real DynamoDB with `scripts/smoke.py` and `scripts/simulate_feed.py`.
 
 The sweeper checks a connection from its first status update until 30 minutes after its last scheduled departure (leg B or a backup), so new trips without data and finished trips do not raise UNKNOWN alerts. Schedule times are IST (docs/RULES.md); `SERVICE_UTC_OFFSET_MIN` on the sweeper is 330 to match, and `SWEEP_GRACE_MIN` changes the 30 minutes.
 
@@ -50,7 +49,9 @@ sam deploy --stack-name fog-mode --resolve-s3 --capabilities CAPABILITY_IAM \
 
 ## Demo
 
-Run `python3 scripts/replay_demo.py` to replay the demo timeline through the real evaluator. It writes `demo/replay_report.md`: each step's state, spare minutes, how much more Train A can slip, and a receipt for every alert.
+`python3 scripts/simulate_feed.py --speed 10` replays the demo timeline through the deployed stack in about 3 minutes: it creates the demo trip, sends each status update through the Ingest Lambda at its moment, and prints the expected and actual state, slack and alert for every step, ending with all six alerts published. Without `--speed` it runs in real time (28 minutes), the only mode where the "backup not verified" check at t=24 applies, because that depends on real data age. A new trip is first evaluated once both trains have reported (docs/RULES.md section 6), so the three opening updates are checked together.
+
+For an offline version, `python3 scripts/replay_demo.py` to replay the demo timeline through the real evaluator. It writes `demo/replay_report.md`: each step's state, spare minutes, how much more Train A can slip, and a receipt for every alert.
 
 ## Data
 
