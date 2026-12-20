@@ -1,0 +1,153 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode - connection-risk evaluation for two-leg train journeys
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 256
+
+Resources:
+  # Static schedule. PK TRAIN#<no>, SK STOP#<seq>.
+  TimetableTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      SSESpecification: { SSEEnabled: true }
+
+  # Minimum transfer time per station and platform pair. PK STN#<code>, SK PAIR#<from>-><to>.
+  TransfersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      SSESpecification: { SSEEnabled: true }
+
+  # Live status per train, date and station. Stream feeds the risk evaluator.
+  TrainStatusTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification: { SSEEnabled: true }
+
+  # One item per connection. Two GSIs find every connection a changed train affects.
+  ConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+        - { AttributeName: GSI2PK, AttributeType: S }
+        - { AttributeName: GSI2SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: ByLegA
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+        - IndexName: ByLegB
+          KeySchema:
+            - { AttributeName: GSI2PK, KeyType: HASH }
+            - { AttributeName: GSI2SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      SSESpecification: { SSEEnabled: true }
+
+  # Outbox. Written PENDING before publish, SENT after. The sweeper retries PENDING.
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification: { SSEEnabled: true }
+
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: fog_mode.ingest.handler
+      Environment:
+        Variables:
+          TRAIN_STATUS_TABLE: !Ref TrainStatusTable
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref TrainStatusTable
+
+  EvaluatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: fog_mode.evaluator.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          TRAIN_STATUS_TABLE: !Ref TrainStatusTable
+          CONNECTIONS_TABLE: !Ref ConnectionsTable
+          TRANSFERS_TABLE: !Ref TransfersTable
+          ALERTS_TABLE: !Ref AlertsTable
+          MARGIN: "5"
+          RECOVERY_BUFFER: "2"
+          FRESH_LIMIT: "5"
+          STALE_LIMIT: "15"
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrainStatusTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref TransfersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTable
+        - DynamoDBWritePolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        StatusChanges:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt TrainStatusTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 3
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+Outputs:
+  TrainStatusTableName:
+    Value: !Ref TrainStatusTable
+  ConnectionsTableName:
+    Value: !Ref ConnectionsTable
+  IngestFunctionName:
+    Value: !Ref IngestFunction

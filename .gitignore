@@ -1,0 +1,17 @@
+# SAM build output and local config
+.aws-sam/
+samconfig.toml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Environment and secrets
+.env
+*.pem
+
+# macOS
+.DS_Store

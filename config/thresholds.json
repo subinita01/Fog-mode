@@ -1,0 +1,6 @@
+{
+  "MARGIN": 5,
+  "RECOVERY_BUFFER": 2,
+  "FRESH_LIMIT": 5,
+  "STALE_LIMIT": 15
+}

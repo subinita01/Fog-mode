@@ -1,0 +1,48 @@
+{
+  "_comment": "Demo scenario and acceptance test. Times are service-day minutes. t_min is the scenario clock in minutes from start. Each event is a status update the feed simulator writes. Each 'expect' is the state the evaluator must reach after that event is processed. Station code and train IDs are fictional.",
+  "static": {
+    "trip_id": "TRIP-001",
+    "station": "SDL",
+    "leg_a": { "train": "A-101", "sched_arr": 1000, "platform_hint": 4 },
+    "leg_b": { "train": "B-202", "sched_dep": 1015 },
+    "fallbacks": [
+      { "train": "C-303", "sched_dep": 1030 }
+    ],
+    "transfers": {
+      "SDL": {
+        "4->7": 10,
+        "6->7": 14,
+        "6->2": 12,
+        "4->2": 9,
+        "*_max": 14
+      }
+    },
+    "config": { "MARGIN": 5, "RECOVERY_BUFFER": 2, "FRESH_LIMIT": 5, "STALE_LIMIT": 15 }
+  },
+  "events": [
+    { "t_min": 0,  "train": "A-101", "delay": 0,  "platform": 4,    "seq": 1, "expect": { "state": "OK",      "alert": null } },
+    { "t_min": 0,  "train": "B-202", "delay": 0,  "platform": 7,    "seq": 1, "expect": { "state": "OK",      "alert": null } },
+    { "t_min": 0,  "train": "C-303", "delay": 0,  "platform": 2,    "seq": 1, "expect": { "state": "OK",      "alert": null } },
+
+    { "t_min": 2,  "train": "A-101", "delay": 4,  "platform": 4,    "seq": 2, "expect": { "state": "TIGHT",   "alert": "OK->TIGHT", "note": "projA 1004, slack 1" } },
+    { "t_min": 3,  "train": "B-202", "delay": 3,  "platform": 7,    "seq": 2, "expect": { "state": "TIGHT",   "alert": null,        "note": "projB 1018, slack 4, no change" } },
+
+    { "t_min": 6,  "train": "A-101", "delay": 12, "platform": 6,    "seq": 3, "expect": { "state": "MISSED",  "alert": "TIGHT->MISSED", "fallback": { "train": "C-303", "verified": true }, "note": "projA 1012, MTT 6->7 = 14, slack -8; fallback C-303 slack 6" } },
+
+    { "t_min": 10, "train": "B-202", "delay": 3,  "platform": 7,    "seq": 3, "expect": { "state": "MISSED",  "alert": null,        "note": "keep-alive for B" } },
+    { "t_min": 20, "train": "B-202", "delay": 3,  "platform": 7,    "seq": 4, "expect": { "state": "MISSED",  "alert": null,        "note": "keep-alive for B" } },
+
+    { "t_min": 22, "sweep": true,                                    "expect": { "state": "UNKNOWN", "alert": "MISSED->UNKNOWN", "note": "A age 16 > 15; B age 2 fresh" } },
+
+    { "t_min": 24, "train": "A-101", "delay": 12, "platform": 6,    "seq": 4, "expect": { "state": "MISSED",  "alert": "UNKNOWN->MISSED", "fallback": { "train": "C-303", "verified": false }, "note": "C-303 status now stale, still feasible, marked unverified" } },
+
+    { "t_min": 26, "train": "B-202", "delay": 0,  "platform": 7,    "seq": 5, "expect": { "state": "MISSED",  "alert": null,        "note": "projB 1015; A still projA 1012 with MTT 14, so slack -11" } },
+    { "t_min": 26, "train": "A-101", "delay": 0,  "platform": 4,    "seq": 5, "expect": { "state": "TIGHT",   "alert": "MISSED->TIGHT", "note": "projA 1000, slack 5; below OK threshold of 7" } },
+
+    { "t_min": 28, "train": "A-101", "delay": -2, "platform": 4,    "seq": 6, "expect": { "state": "OK",      "alert": "TIGHT->OK", "note": "projA 998, slack 7 = MARGIN + RECOVERY_BUFFER" } }
+  ],
+  "summary": {
+    "alerts_expected": 6,
+    "states_visited": ["OK", "TIGHT", "MISSED", "UNKNOWN", "TIGHT", "OK"]
+  }
+}
