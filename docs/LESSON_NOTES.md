@@ -108,8 +108,8 @@ If a train is late, its delay is added to its time. A 12-minute delay on Train A
 2. **The database change triggers the evaluator.** It finds every trip that uses that train.
 3. **The evaluator works out the state** using the rules in section 5.
 4. **If the state changed,** it saves the new state and writes an alert in the same step, so they can't get out of sync.
-5. **The alert gets sent** by email. *(Not built yet.)*
-6. **A sweeper checks silent trips.** If a train goes quiet for 15 minutes, the trip moves to UNKNOWN even though no update arrived. *(Not built yet.)*
+5. **The alert gets sent** by email, through SNS. Then it's marked as sent.
+6. **A sweeper checks silent trips.** If a train goes quiet for 15 minutes, the trip moves to UNKNOWN even though no update arrived. It runs every minute, and stops watching a trip 30 minutes after its last train leaves.
 
 ---
 
@@ -121,8 +121,8 @@ We worked in this order. Each step had to pass before the next one started.
 2. **Write the demo as a script** (`scenarios/demo_timeline.json`). It's a timeline of train updates with the expected result at each step.
 3. **Build the rules as pure logic** (no AWS yet) and test every edge case. 
 4. **Build the data plumbing** (tables, the update path, the evaluator).
-5. **Deploy to AWS and test end to end.** *(Next.)*
-6. **Record the demo video and write the README.** *(Last.)*
+5. **Deploy to AWS and test end to end.** *(Done.)*
+6. **Record the demo video and write the README.** *(README done; video next.)*
 
 The main idea: **the rules are tested before anything touches AWS.** If the logic is wrong, we find out on a laptop, not during the demo.
 
@@ -133,30 +133,26 @@ The main idea: **the rules are tested before anything touches AWS.** If the logi
 **Done**
 - The rules, written down and agreed (`docs/RULES.md`).
 - The demo timeline (`scenarios/demo_timeline.json`).
-- The decision logic, with 50 automatic tests passing (`src/fog_mode/rules.py`).
-- The database layout and the update path, with the "newer update wins" protection (`template.yaml`, `src/fog_mode/ingest.py`).
-- The evaluator that turns a train update into a state change and a pending alert (`src/fog_mode/evaluator.py`).
+- The decision logic and everything around it, with 129 automatic tests passing.
+- Everything running on AWS: the update path, the evaluator, the alert emails (SNS), and the sweeper.
+- A loader for the timetable and walk times, and a script to create a trip.
+- A simulator that plays the demo timeline through the live system and checks every step. It matches all 13 steps and sends all 6 alerts.
+- The README.
+
+**Fixed along the way** (found by testing on AWS, not on the laptop)
+- The evaluator couldn't save to the real database, because of how values were packaged for it. The laptop tests used a stand-in database, so they didn't catch it.
+- The sweeper first assumed UTC, but our times are IST.
+- Every new trip would have started with a false alert: the first train's update arrived before the second train had reported, and the missing train counted as "data too old". The rules now say a trip is first checked once both trains have reported (`docs/RULES.md`, section 6).
 
 **Not done yet**
-- Deploying to AWS and testing against the real database.
-- Sending the pending alerts by email (the outbox publisher).
-- The sweeper, which catches trips that go silent.
-- Creating trips from a user's input.
-- A loader for the transfer times and timetable.
-- The demo video and the final README.
+- The demo video.
 
 ---
 
-## 10. What is left, in order
+## 10. What is left
 
-1. **Deploy the data plane** and run the demo timeline on AWS. This proves the database and triggers work.
-2. **Send alerts by email** (publish the pending alerts to SNS).
-3. **Add the sweeper** so silent trains turn into UNKNOWN.
-4. **Add a simple way to create a trip** (even a script is fine for the demo).
-5. **Load the transfer times and timetable** into the database.
-6. **Record the three-minute demo** and finish the README.
-
-If we run short of time, the cut order is: a nicer viewer first, then a simpler sweeper. We don't cut the rules, the tests, or the UNKNOWN state.
+1. **Record the three-minute demo.** Run `python3 scripts/simulate_feed.py --speed 10` and narrate each step as it appears.
+2. **Optional:** subscribe an email address, so the alerts arrive in an inbox during the recording.
 
 ---
 
@@ -165,7 +161,10 @@ If we run short of time, the cut order is: a nicer viewer first, then a simpler 
 - **Simulated data.** The train feed is scripted, not live. Real data plugs into the same place later.
 - **Platform walk times are estimates** for the demo.
 - **Backup trains are checked only when their own status is recent.** If a backup's data is old, we still suggest it, but we label it "not verified."
-- **Our thresholds (5 minutes of margin, 15 minutes before data is too old) are our choice,** not measured from real data. They can be changed in `config/thresholds.json`.
+- **Our thresholds (5 minutes of margin, 15 minutes before data is too old) are our choice,** not measured from real data. The live system reads them from `template.yaml`; the tests read them from `config/thresholds.json`. Change both together.
+- **Times are Indian Standard Time.** The made-up stations and timetable use IST.
+- **One change per journey.** Trips with two or more changes aren't handled.
+- **An alert can, rarely, arrive twice.** It is never lost.
 
 ---
 
