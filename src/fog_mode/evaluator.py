@@ -254,6 +254,19 @@ class DynamoStore:
                 kwargs["ExclusiveStartKey"] = r["LastEvaluatedKey"]
         return found
 
+    def list_connections(self):
+        """Yield every connection with the fields the sweeper needs. A full scan: fine at demo scale."""
+        kwargs = {
+            "ProjectionExpression": "PK, SK, #st, service_date, sched_dep_b, fallbacks",
+            "ExpressionAttributeNames": {"#st": "state"},
+        }
+        while True:
+            r = self._conns.scan(**kwargs)
+            yield from r.get("Items", [])
+            if "LastEvaluatedKey" not in r:
+                break
+            kwargs["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+
     def get_transfers(self, station: str):
         if station not in self._transfers_cache:
             from fog_mode.rules import TransferTable

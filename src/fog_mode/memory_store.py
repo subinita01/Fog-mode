@@ -36,6 +36,9 @@ class InMemoryStore:
             if c["GSI1PK"] == tk or c["GSI2PK"] == tk
         ]
 
+    def list_connections(self):
+        return [dict(c) for c in self.connections.values()]
+
     def get_transfers(self, station: str) -> TransferTable:
         return self.transfers
 

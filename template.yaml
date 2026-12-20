@@ -169,6 +169,40 @@ Resources:
             FunctionResponseTypes:
               - ReportBatchItemFailures
 
+  # Sweeper: re-evaluates active connections every minute so silent trains turn UNKNOWN.
+  SweeperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: fog_mode.sweeper.handler
+      Timeout: 60
+      Environment:
+        Variables:
+          TRAIN_STATUS_TABLE: !Ref TrainStatusTable
+          CONNECTIONS_TABLE: !Ref ConnectionsTable
+          TRANSFERS_TABLE: !Ref TransfersTable
+          ALERTS_TABLE: !Ref AlertsTable
+          MARGIN: "5"
+          RECOVERY_BUFFER: "2"
+          FRESH_LIMIT: "5"
+          STALE_LIMIT: "15"
+          SERVICE_UTC_OFFSET_MIN: "0"
+          SWEEP_GRACE_MIN: "30"
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrainStatusTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref TransfersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTable
+        - DynamoDBWritePolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        EveryMinute:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+
   # Outbox publisher: sends each new PENDING alert to SNS, then marks it SENT.
   PublisherFunction:
     Type: AWS::Serverless::Function

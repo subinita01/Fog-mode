@@ -5,7 +5,7 @@ Ingest Lambda, waits for the stream-triggered Evaluator and Publisher, and check
 the result. Cleans up its own items at the end.
 
 Run from the repo root, with AWS credentials configured and boto3 installed:
-    python3 scripts/smoke_test.py
+    python3 scripts/smoke.py
 """
 import json
 import sys
@@ -16,13 +16,18 @@ import boto3
 from boto3.dynamodb.conditions import Attr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from fog_mode.evaluator import connection_item  # noqa: E402
+from fog_mode.evaluator import DynamoStore, config_from_env, connection_item  # noqa: E402
+from fog_mode.sweeper import service_minutes, sweep  # noqa: E402
 
 REGION = "eu-west-1"
 STACK = "fog-mode"
-RUN = time.strftime("%H%M%S")
-DATE = time.strftime("%Y-%m-%d")
+RUN = time.strftime("%H%M%S", time.gmtime())
+DATE = time.strftime("%Y-%m-%d", time.gmtime())
 STATION = "SDL"
+# Schedule one hour from now (service-day minutes, UTC, as the deployed sweeper assumes),
+# so the sweep window is open whenever the test runs. Only the gaps matter to the rules.
+BASE = int(service_minutes(time.time(), DATE)) + 60
+SCHED_ARR_A, SCHED_DEP_B, SCHED_DEP_C = BASE, BASE + 15, BASE + 30
 TRIP = f"SMOKE-{RUN}"
 A, B, C = f"A-101-{RUN}", f"B-202-{RUN}", f"C-303-{RUN}"
 
@@ -89,7 +94,7 @@ print(f"Run {RUN}: trip {TRIP}, date {DATE}, station {STATION}")
 print("Seeding transfers and connection...")
 for pair, mins in {"4->7": 10, "6->7": 14, "6->2": 12, "4->2": 9}.items():
     transfers_t.put_item(Item={"PK": f"STN#{STATION}", "SK": f"PAIR#{pair}", "minutes": mins})
-conn_t.put_item(Item=connection_item(TRIP, 1, STATION, DATE, A, B, 1000, 1015, [(C, 1030)]))
+conn_t.put_item(Item=connection_item(TRIP, 1, STATION, DATE, A, B, SCHED_ARR_A, SCHED_DEP_B, [(C, SCHED_DEP_C)]))
 
 try:
     print("\n1. All three trains on time (A p4, B p7, C p2)")
@@ -141,6 +146,31 @@ try:
         print("\n   Receipt for TIGHT->MISSED:")
         r = next((a["receipt"] for a in al if a["to_state"] == "MISSED"), None)
         print("   " + json.dumps(r, default=str, indent=2).replace("\n", "\n   "))
+
+    print("\n7. Sweeper")
+    r = lam.invoke(FunctionName=res["SweeperFunction"], Payload=b"{}")
+    body = json.loads(r["Payload"].read())
+    check("deployed sweeper runs without error", "FunctionError" not in r, str(body))
+    c = conn()
+    check("sweeper leaves fresh data alone", c.get("state") == "OK", show(c))
+
+    # Data goes stale after 15 min. Rather than wait, run the same sweep code against the
+    # live tables with the clock 16 min ahead, limited to this test's connection.
+    class OnlyThisTrip(DynamoStore):
+        def list_connections(self):
+            return [i for i in super().list_connections() if i["PK"] == f"TRIP#{TRIP}"]
+
+    store = OnlyThisTrip({"status": res["TrainStatusTable"], "connections": res["ConnectionsTable"],
+                          "transfers": res["TransfersTable"], "alerts": res["AlertsTable"]})
+    counts = sweep(store, time.time() + 16 * 60, config_from_env({}))
+    check("sweep 16 min later alerts once", counts == {"alerted": 1}, str(counts))
+    c = conn()
+    check("silent connection is UNKNOWN", c.get("state") == "UNKNOWN", show(c))
+    end = time.time() + 90
+    while time.time() < end and not any(a["to_state"] == "UNKNOWN" and a["status"] == "SENT" for a in alerts()):
+        time.sleep(2)
+    check("OK->UNKNOWN alert published",
+          any((a["from_state"], a["to_state"], a["status"]) == ("OK", "UNKNOWN", "SENT") for a in alerts()))
 finally:
     print("\nCleaning up test items...")
     for a in alerts():
