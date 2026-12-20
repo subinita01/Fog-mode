@@ -9,7 +9,7 @@ import pytest
 from fog_mode.evaluator import connection_item, evaluate_connection
 from fog_mode.memory_store import InMemoryStore
 from fog_mode.rules import Config, TransferTable
-from fog_mode.sweeper import due_for_sweep, journey_end, service_minutes, sweep
+from fog_mode.sweeper import DEFAULT_UTC_OFFSET_MIN, due_for_sweep, journey_end, service_minutes, sweep
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIO = json.loads((ROOT / "scenarios" / "demo_timeline.json").read_text())
@@ -22,8 +22,8 @@ MIDNIGHT = int(datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
 
 
 def at(service_min):
-    """Epoch seconds for a service-day minute on DATE, with local time = UTC."""
-    return MIDNIGHT + 60 * service_min
+    """Epoch seconds for a service-day minute on DATE in IST (the default offset)."""
+    return MIDNIGHT + 60 * (service_min - DEFAULT_UTC_OFFSET_MIN)
 
 
 def setup(sched_arr=1000, sched_dep=1015, fallbacks=(("C-303", 1030),), t0=990):
@@ -38,10 +38,17 @@ def setup(sched_arr=1000, sched_dep=1015, fallbacks=(("C-303", 1030),), t0=990):
 
 # ---- time helpers ---------------------------------------------------------------
 
+def test_default_offset_is_ist():
+    assert DEFAULT_UTC_OFFSET_MIN == 330
+
+
 def test_service_minutes_counts_from_local_midnight():
     assert service_minutes(at(1000), DATE) == 1000
-    assert service_minutes(at(1000), DATE, utc_offset_min=60) == 1060
-    assert service_minutes(at(1000), DATE, utc_offset_min=-300) == 700
+    # The same instant is 05:30 earlier in UTC and 01:00 later than UTC in UTC+1.
+    assert service_minutes(at(1000), DATE, utc_offset_min=0) == 670
+    assert service_minutes(at(1000), DATE, utc_offset_min=60) == 730
+    # 00:00 UTC on DATE is 05:30 IST.
+    assert service_minutes(MIDNIGHT, DATE) == 330
 
 
 def test_service_minutes_runs_past_midnight():
@@ -59,7 +66,7 @@ def test_journey_end_uses_latest_departure_plus_grace():
     ("MISSED", 1060, True),     # exactly at journey end (1030 + 30)
     ("MISSED", 1061, False),    # one minute after
     ("UNKNOWN", 1000, False),   # only fresh data moves a connection out of UNKNOWN
-    (None, 1000, True),         # never evaluated yet
+    (None, 1000, False),        # never evaluated: waits for its first status update
 ])
 def test_due_for_sweep(state, minute, due):
     item = {"state": state, "service_date": DATE, "sched_dep_b": 1015, "fallbacks": [{"sched_dep": 1030}]}
@@ -116,3 +123,18 @@ def test_demo_sweep_step_moves_missed_to_unknown():
     assert store.connections[(conn["PK"], conn["SK"])]["state"] == "UNKNOWN"
     transitions = [(a["from_state"], a["to_state"]) for a in store.alerts.values()]
     assert transitions[-1] == ("MISSED", "UNKNOWN")
+
+
+def test_new_trip_is_not_swept_before_its_first_update():
+    """A trip created before any data arrives must not go UNKNOWN, or its first
+    update (slack 5) would need the recovery buffer and alert UNKNOWN -> TIGHT."""
+    store = InMemoryStore(TRANSFERS)
+    item = connection_item("002", 1, STATION, DATE, "A-101", "B-202", 1000, 1015, [("C-303", 1030)])
+    store.connections[(item["PK"], item["SK"])] = item
+    assert sweep(store, at(980), CFG) == {"not_due": 1}
+
+    store.put_status("A-101", STATION, 0, "4", at(985), service_date=DATE)
+    store.put_status("B-202", STATION, 0, "7", at(985), service_date=DATE)
+    evaluate_connection(store, item["PK"], item["SK"], at(985) / 60.0, CFG)
+    assert store.connections[(item["PK"], item["SK"])]["state"] == "OK"
+    assert store.alerts == {}

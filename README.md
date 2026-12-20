@@ -7,18 +7,30 @@ Checks whether a two-leg train connection at one station is still feasible, usin
 - `docs/RULES.md`: the rules specification. The code must match it exactly.
 - `scenarios/demo_timeline.json`: the demo timeline, which doubles as an acceptance test.
 - `config/thresholds.json`: tunable thresholds (MARGIN, RECOVERY_BUFFER, FRESH_LIMIT, STALE_LIMIT).
-- `src/fog_mode/`: the pure rules engine. No AWS code here.
+- `data/timetable.json`, `data/transfers.json`: the fictional network around the demo station SDL.
+- `src/fog_mode/`: the rules engine (`rules.py`, pure) and the Lambda handlers that run it on AWS.
 
 ## Status
 
-Specification, scenario, rules engine, and tests are done. All 94 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
+Specification, scenario, rules engine, and tests are done. All 127 tests pass, including the demo timeline as an acceptance test. Run with `python3 -m pytest`.
 
 AWS side, deployed to eu-west-1 as the `fog-mode` stack:
-- Done: SAM template with all tables, ingest with the seq guard, the stream evaluator with optimistic locking and the alert outbox write, the outbox publisher (PENDING alerts to SNS, then marked SENT), and the sweeper (runs every minute so silent trains turn UNKNOWN).
+- Done: SAM template with all tables, ingest with the seq guard, the stream evaluator with optimistic locking and the alert outbox write, the outbox publisher (PENDING alerts to SNS, then marked SENT), the sweeper (runs every minute so silent trains turn UNKNOWN), the timetable and transfer loader, and trip creation.
 - Tested against real DynamoDB with `scripts/smoke.py`.
-- Not started: trip creation, transfers and timetable loader.
+- Not started: a feed simulator that replays the demo timeline in real time.
 
-The sweeper only checks a connection until 30 minutes after its last scheduled departure (leg B or a backup), so finished trips do not raise UNKNOWN alerts. Schedule times are local; set `SERVICE_UTC_OFFSET_MIN` on the sweeper (default 0, meaning UTC) to match the railway's time zone, and `SWEEP_GRACE_MIN` to change the 30 minutes.
+The sweeper checks a connection from its first status update until 30 minutes after its last scheduled departure (leg B or a backup), so new trips without data and finished trips do not raise UNKNOWN alerts. Schedule times are IST (docs/RULES.md); `SERVICE_UTC_OFFSET_MIN` on the sweeper is 330 to match, and `SWEEP_GRACE_MIN` changes the 30 minutes.
+
+## Network data and trips
+
+```
+python3 scripts/load_network.py            # load data/timetable.json and data/transfers.json
+python3 scripts/create_trip.py --train-a A-101 --train-b B-202 --via SDL --to HLM
+```
+
+The loader validates both files before writing anything (`--dry-run` only validates). Loading again overwrites rows with the same key; rows removed from the files are not deleted.
+
+`create_trip.py` checks the trip against the loaded timetable: both trains call at the transfer station, train B leaves after train A arrives and goes on to the destination, and the station has transfer times. Backups are found automatically: later trains from the transfer station that call at the destination. The service date defaults to today in IST, and an existing trip is never overwritten.
 
 ## Deploy
 

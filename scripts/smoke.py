@@ -17,14 +17,14 @@ from boto3.dynamodb.conditions import Attr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fog_mode.evaluator import DynamoStore, config_from_env, connection_item  # noqa: E402
-from fog_mode.sweeper import service_minutes, sweep  # noqa: E402
+from fog_mode.sweeper import DEFAULT_UTC_OFFSET_MIN, service_minutes, sweep  # noqa: E402
 
 REGION = "eu-west-1"
 STACK = "fog-mode"
 RUN = time.strftime("%H%M%S", time.gmtime())
-DATE = time.strftime("%Y-%m-%d", time.gmtime())
-STATION = "SDL"
-# Schedule one hour from now (service-day minutes, UTC, as the deployed sweeper assumes),
+DATE = time.strftime("%Y-%m-%d", time.gmtime(time.time() + DEFAULT_UTC_OFFSET_MIN * 60))  # IST date
+STATION = f"SMK{RUN}"  # own station per run, so cleanup never touches loaded network data
+# Schedule one hour from now (service-day minutes, IST, as the deployed sweeper assumes),
 # so the sweep window is open whenever the test runs. Only the gaps matter to the rules.
 BASE = int(service_minutes(time.time(), DATE)) + 60
 SCHED_ARR_A, SCHED_DEP_B, SCHED_DEP_C = BASE, BASE + 15, BASE + 30

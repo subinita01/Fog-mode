@@ -1,0 +1,49 @@
+{
+  "_comment": "Fictional daily timetable around the demo station SDL. Times are service-day minutes (IST). The first stop has only dep, the last only arr, the rest both. Platform is optional and only informational.",
+  "trains": [
+    {
+      "train": "A-101",
+      "stops": [
+        { "station": "NRT", "dep": 940 },
+        { "station": "MDV", "arr": 950, "dep": 951 },
+        { "station": "SDL", "arr": 1000, "platform": "4" }
+      ]
+    },
+    {
+      "train": "B-202",
+      "stops": [
+        { "station": "SDL", "dep": 1015, "platform": "7" },
+        { "station": "HLM", "arr": 1045 }
+      ]
+    },
+    {
+      "train": "C-303",
+      "stops": [
+        { "station": "SDL", "dep": 1030, "platform": "2" },
+        { "station": "HLM", "arr": 1100 }
+      ]
+    },
+    {
+      "train": "E-505",
+      "stops": [
+        { "station": "SDL", "dep": 1040, "platform": "7" },
+        { "station": "KTW", "arr": 1110 }
+      ]
+    },
+    {
+      "train": "D-404",
+      "stops": [
+        { "station": "SDL", "dep": 1045, "platform": "2" },
+        { "station": "PRK", "arr": 1055, "dep": 1056 },
+        { "station": "HLM", "arr": 1120 }
+      ]
+    },
+    {
+      "train": "F-606",
+      "stops": [
+        { "station": "HLM", "dep": 1020 },
+        { "station": "SDL", "arr": 1050, "platform": "4" }
+      ]
+    }
+  ]
+}
